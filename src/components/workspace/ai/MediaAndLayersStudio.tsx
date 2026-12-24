@@ -185,7 +185,10 @@ export const MediaAndLayersStudio: React.FC<{ onSavedArtifact?: () => void }> = 
 
       const res = await fetch('/api/ai/video', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Firebase-Id-Token': token,
+        },
         body: form,
       });
       const data = await res.json();
@@ -213,7 +216,10 @@ export const MediaAndLayersStudio: React.FC<{ onSavedArtifact?: () => void }> = 
 
       const res = await fetch('/api/ai/music', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Firebase-Id-Token': token,
+        },
         body: form,
       });
       const data = await res.json();

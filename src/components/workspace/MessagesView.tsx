@@ -103,6 +103,11 @@ import {
   VoiceNoteRecorderBar,
   type StagedVoiceNote,
 } from './chat/VoiceNoteRecorderBar.tsx';
+import {
+  VideoReplyModal,
+  type VideoReplyPayload,
+} from './chat/VideoReplyModal.tsx';
+import { VideoReplyPreviewModal } from './chat/VideoReplyPreviewModal.tsx';
 import { CHAT_WALLPAPERS, getWallpaperClass } from '../../lib/sounds.ts';
 import {
   apiFetch,
@@ -301,6 +306,16 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   const [showQrModal, setShowQrModal] = useState(false);
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [showVideoNoteModal, setShowVideoNoteModal] = useState(false);
+  const [videoReplyTarget, setVideoReplyTarget] = useState<ChatMessage | null>(null);
+  const [pendingVideoPreview, setPendingVideoPreview] = useState<{
+    target: ChatMessage;
+    payload: VideoReplyPayload;
+  } | null>(null);
+  const [stagedVideoReply, setStagedVideoReply] = useState<{
+    target: ChatMessage;
+    payload: VideoReplyPayload;
+    previewUrl: string;
+  } | null>(null);
   const [showChecklistModal, setShowChecklistModal] = useState(false);
   const [showReminderModal, setShowReminderModal] = useState(false);
   const [showAnnouncementModal, setShowAnnouncementModal] = useState(false);
@@ -626,6 +641,21 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   }, [stagedVoiceNote?.url]);
 
   useEffect(() => {
+    return () => {
+      if (stagedVideoReply?.previewUrl) {
+        URL.revokeObjectURL(stagedVideoReply.previewUrl);
+      }
+    };
+  }, [stagedVideoReply?.previewUrl]);
+
+  useEffect(() => {
+    setStagedVideoReply((prev) => {
+      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+  }, [activeConversationId]);
+
+  useEffect(() => {
     // Reset voice preview and active search position when switching conversations
     setActiveSearchIdx(0);
     setStagedVoiceNote((prev) => {
@@ -817,6 +847,52 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
       setSending(false);
       window.setTimeout(() => setUploadProgress(null), 350);
     }
+  };
+
+  const handleSendVideoReply = async (target: ChatMessage, payload: VideoReplyPayload) => {
+    if (!activeConversationId) return;
+    setSending(true);
+    setSendError(null);
+    setUploadProgress(10);
+    try {
+      const labelPrefix =
+        payload.kind === 'video_reaction'
+          ? `${payload.reactionEmoji} Video reaction`
+          : 'Video reply';
+      const bodyText = payload.caption
+        ? `${labelPrefix} · ${payload.caption}`
+        : labelPrefix;
+      await onSendMessage(activeConversationId, bodyText, payload.file, {
+        replyToMessageId: target.id,
+        onUploadProgress: (pct) => setUploadProgress(pct),
+      });
+      setVideoReplyTarget(null);
+      showToast(
+        payload.kind === 'video_reaction' ? 'Video reaction sent' : 'Video reply sent',
+      );
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Unable to send video reply.');
+      throw err;
+    } finally {
+      setSending(false);
+      window.setTimeout(() => setUploadProgress(null), 350);
+    }
+  };
+
+  const handleStageVideoReply = (target: ChatMessage, payload: VideoReplyPayload) => {
+    const previewUrl = URL.createObjectURL(payload.file);
+    setStagedVideoReply((prev) => {
+      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      return { target, payload, previewUrl };
+    });
+    setVideoReplyTarget(null);
+  };
+
+  const handleDiscardStagedVideoReply = () => {
+    setStagedVideoReply((prev) => {
+      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
   };
 
   const handleShareEnhancedLocation = async (payload: LocationSharePayload) => {
@@ -2609,6 +2685,14 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                               </button>
                               <button
                                 type="button"
+                                onClick={() => setVideoReplyTarget(msg)}
+                                title="Record video reply or reaction"
+                                className="p-1 rounded text-slate-400 hover:text-[#0866FF] cursor-pointer"
+                              >
+                                <Video className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setForwardingMessage(msg)}
                                 title="Forward"
                                 className="p-1 rounded text-slate-400 hover:text-[#4338CA] cursor-pointer"
@@ -3042,6 +3126,14 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                                 className="p-1 rounded text-slate-400 hover:text-[#4338CA] cursor-pointer"
                               >
                                 <Reply className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setVideoReplyTarget(msg)}
+                                title="Record video reply or reaction"
+                                className="p-1 rounded text-slate-400 hover:text-[#0866FF] cursor-pointer"
+                              >
+                                <Video className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
@@ -3542,6 +3634,95 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                 className="hidden"
                 onChange={(e) => handleSelectValidatedFile(e.target.files?.[0] ?? null, 'audio')}
               />
+
+              {/* Inline Staged Video Reply / Reaction Preview Bar */}
+              {stagedVideoReply && (
+                <div className="mb-2.5 p-2.5 rounded-2xl border border-[#0866FF]/30 bg-blue-50/70 dark:bg-[#0866FF]/10 flex items-center gap-3">
+                  <div className="relative w-14 h-14 rounded-full overflow-hidden bg-black ring-2 ring-[#0866FF]/50 shrink-0">
+                    <video
+                      src={stagedVideoReply.previewUrl}
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      className="w-full h-full object-cover"
+                    />
+                    {stagedVideoReply.payload.kind === 'video_reaction' && (
+                      <span className="absolute bottom-0 right-0 w-5 h-5 rounded-full bg-white dark:bg-[#1E1E24] flex items-center justify-center text-[11px] shadow">
+                        {stagedVideoReply.payload.reactionEmoji}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <span className="font-semibold text-[#0866FF] dark:text-blue-300">
+                        {stagedVideoReply.payload.kind === 'video_reaction'
+                          ? `${stagedVideoReply.payload.reactionEmoji} Video Reaction`
+                          : 'Video Reply'}
+                      </span>
+                      <span className="text-slate-500 dark:text-slate-400 truncate">
+                        to {stagedVideoReply.target.senderDisplayName || 'message'} ·{' '}
+                        {stagedVideoReply.payload.durationSec}s
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={160}
+                      value={stagedVideoReply.payload.caption}
+                      onChange={(e) =>
+                        setStagedVideoReply((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                payload: { ...prev.payload, caption: e.target.value },
+                              }
+                            : null,
+                        )
+                      }
+                      placeholder="Add an optional caption before sending..."
+                      className="w-full px-2.5 py-1 text-xs rounded-lg border border-[#0866FF]/25 bg-white dark:bg-[#09090B] text-[#111115] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0866FF]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => {
+                        const t = stagedVideoReply.target;
+                        handleDiscardStagedVideoReply();
+                        setVideoReplyTarget(t);
+                      }}
+                      title="Re-record video reply"
+                      className="p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={handleDiscardStagedVideoReply}
+                      title="Discard video reply"
+                      className="p-2 rounded-full text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer disabled:opacity-50"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => {
+                        const { target, payload } = stagedVideoReply;
+                        void handleSendVideoReply(target, payload)
+                          .then(() => handleDiscardStagedVideoReply())
+                          .catch(() => {});
+                      }}
+                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-gradient-to-r from-[#0866FF] to-[#6428E8] text-white text-xs font-semibold shadow-sm hover:brightness-110 cursor-pointer disabled:opacity-60"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      Send
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Voice Note Live Waveform Recorder / Post-Record Playback Scrubber */}
               <AnimatePresence mode="wait">
@@ -4347,6 +4528,47 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         />
       )}
 
+      {/* SHORT VIDEO REPLY / REACTION MODAL */}
+      {videoReplyTarget && (
+        <VideoReplyModal
+          title="Video Reply & Reaction"
+          contextLabel={`Replying to ${videoReplyTarget.senderDisplayName || 'message'}`}
+          contextPreview={getMessagePlaintext(videoReplyTarget).slice(0, 90) || 'Attachment'}
+          onRecorded={(payload) => {
+            setPendingVideoPreview({ target: videoReplyTarget, payload });
+            setVideoReplyTarget(null);
+          }}
+          onStage={(payload) => handleStageVideoReply(videoReplyTarget, payload)}
+          onSend={(payload) => handleSendVideoReply(videoReplyTarget, payload)}
+          onClose={() => setVideoReplyTarget(null)}
+        />
+      )}
+
+      {/* INLINE VIDEO REPLY / REACTION PREVIEW MODAL */}
+      {pendingVideoPreview && (
+        <VideoReplyPreviewModal
+          payload={pendingVideoPreview.payload}
+          contextLabel={`Replying to ${pendingVideoPreview.target.senderDisplayName || 'message'}`}
+          contextPreview={
+            getMessagePlaintext(pendingVideoPreview.target).slice(0, 90) || 'Attachment'
+          }
+          onRetake={() => {
+            const target = pendingVideoPreview.target;
+            setPendingVideoPreview(null);
+            setVideoReplyTarget(target);
+          }}
+          onStageInChat={(finalPayload) => {
+            handleStageVideoReply(pendingVideoPreview.target, finalPayload);
+            setPendingVideoPreview(null);
+          }}
+          onConfirmSend={async (finalPayload) => {
+            await handleSendVideoReply(pendingVideoPreview.target, finalPayload);
+            setPendingVideoPreview(null);
+          }}
+          onClose={() => setPendingVideoPreview(null)}
+        />
+      )}
+
       {/* GIF PICKER MODAL */}
       {showGifModal && (
         <GifPickerModal
@@ -4462,6 +4684,11 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
               label: 'Reply',
               icon: Reply,
               onClick: () => setReplyingTo(contextMenu.msg),
+            },
+            {
+              label: 'Video reply / reaction',
+              icon: Video,
+              onClick: () => setVideoReplyTarget(contextMenu.msg),
             },
             {
               label: 'Forward',
@@ -4590,6 +4817,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         <MediaGalleryModal
           conversationId={activeConversation.id}
           chatTitle={activeMeta.title}
+          getChannelKey={getChannelKey}
           onClose={() => setShowMediaGallery(false)}
         />
       )}

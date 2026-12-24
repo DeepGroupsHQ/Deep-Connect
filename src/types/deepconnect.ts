@@ -70,6 +70,8 @@ export interface UserProfile {
   notificationSound?: string;
   chatWallpaper?: string;
   isVerifiedBadge?: boolean;
+  deepIdVerified?: boolean;
+  verificationStatus?: string;
   interests?: string;
   preferredTranslateLanguage?: string;
   autoTranslateChats?: boolean;
@@ -507,6 +509,12 @@ export interface ChannelCommentItem {
   id: number;
   postId: number;
   body: string;
+  mediaUrl?: string | null;
+  mediaType?: 'video' | null;
+  attachmentName?: string | null;
+  attachmentMime?: string | null;
+  reactionEmoji?: string | null;
+  replyKind?: 'video_reply' | 'video_reaction' | null;
   createdAt: string;
   author: { id: number; displayName: string; username: string; avatarUrl: string } | null;
 }
@@ -610,6 +618,7 @@ export interface UserSessionItem {
   lastActiveAt: string;
   revokedAt: string | null;
   createdAt: string;
+  isCurrent?: boolean;
 }
 
 export interface StorageUsageSummary {

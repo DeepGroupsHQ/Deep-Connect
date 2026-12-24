@@ -133,7 +133,8 @@ export async function getOrSyncFirebaseUser(params: {
 
     if (existingByUid.length > 0) {
       const current = existingByUid[0];
-      const shouldBeAdmin = isInitialAdminEmail(emailLower) ? 'admin' : current.role;
+      const shouldBeAdmin =
+        params.emailVerified && isInitialAdminEmail(emailLower) ? 'admin' : current.role;
       const [updated] = await db
         .update(users)
         .set({
@@ -148,29 +149,31 @@ export async function getOrSyncFirebaseUser(params: {
       return updated;
     }
 
-    // Check if an email/password user already exists with this email and link uid atomically
-    const existingByEmail = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, emailLower))
-      .limit(1);
+    // Check if an email/password user already exists with this verified email and link uid atomically
+    if (params.emailVerified) {
+      const existingByEmail = await db
+        .select()
+        .from(users)
+        .where(eq(users.email, emailLower))
+        .limit(1);
 
-    if (existingByEmail.length > 0) {
-      const current = existingByEmail[0];
-      const shouldBeAdmin = isInitialAdminEmail(emailLower) ? 'admin' : current.role;
-      const [linked] = await db
-        .update(users)
-        .set({
-          uid: params.uid,
-          emailVerified: true,
-          phoneNumber: params.phoneNumber || current.phoneNumber,
-          role: shouldBeAdmin,
-          avatarUrl: current.avatarUrl || params.picture || '',
-          updatedAt: new Date(),
-        })
-        .where(eq(users.id, current.id))
-        .returning();
-      return linked;
+      if (existingByEmail.length > 0) {
+        const current = existingByEmail[0];
+        const shouldBeAdmin = isInitialAdminEmail(emailLower) ? 'admin' : current.role;
+        const [linked] = await db
+          .update(users)
+          .set({
+            uid: params.uid,
+            emailVerified: true,
+            phoneNumber: params.phoneNumber || current.phoneNumber,
+            role: shouldBeAdmin,
+            avatarUrl: current.avatarUrl || params.picture || '',
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, current.id))
+          .returning();
+        return linked;
+      }
     }
 
     const displayName =
@@ -178,7 +181,7 @@ export async function getOrSyncFirebaseUser(params: {
       (params.phoneNumber ? `Member ${params.phoneNumber.slice(-4)}` : emailLower.split('@')[0]) ||
       'Deep Connect User';
     const username = await generateUniqueUsername(displayName);
-    const role = isInitialAdminEmail(emailLower) ? 'admin' : 'user';
+    const role = params.emailVerified && isInitialAdminEmail(emailLower) ? 'admin' : 'user';
 
     try {
       const [created] = await db

@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileText, Image as ImageIcon, Loader2, Lock, Sparkles } from 'lucide-react';
+import {
+  Download,
+  FileText,
+  Image as ImageIcon,
+  Loader2,
+  Lock,
+  Sparkles,
+} from 'lucide-react';
 import {
   fetchAuthorizedArrayBuffer,
   fetchAuthorizedBlobUrl,
@@ -7,6 +14,8 @@ import {
   getActiveBearerToken,
 } from '../../lib/api.ts';
 import { decryptFileForChannel } from '../../lib/e2ee.ts';
+import { AnimatedAudioWaveform } from './chat/AnimatedAudioWaveform.tsx';
+import { CircularVideoPlayer } from './chat/CircularVideoPlayer.tsx';
 
 interface AttachmentViewProps {
   url: string;
@@ -141,7 +150,10 @@ export const AttachmentView: React.FC<AttachmentViewProps> = ({
       form.append('audio', new File([audioBlob], name || 'voice-note.webm', { type: cleanMime }));
       const res = await fetch('/api/ai/messaging/transcribe', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Firebase-Id-Token': token,
+        },
         body: form,
       });
       const data = await res.json();
@@ -156,17 +168,18 @@ export const AttachmentView: React.FC<AttachmentViewProps> = ({
 
   if (isAudio) {
     return (
-      <div className="space-y-1.5 min-w-[230px]">
+      <div className="space-y-1.5 min-w-[240px]">
         {loading ? (
-          <div className="h-10 rounded-lg bg-black/10 animate-pulse" />
+          <div className="h-12 rounded-xl bg-black/10 animate-pulse" />
         ) : error || !blobUrl ? (
           <p className="text-xs opacity-80">Voice note unavailable</p>
         ) : (
-          <audio
+          <AnimatedAudioWaveform
             src={blobUrl}
-            controls
+            seedKey={`${conversationId}-${url}-${name}`}
+            variant={isOwn ? 'own' : 'peer'}
+            queueGroup={`chat-${conversationId}`}
             onError={() => setError(true)}
-            className="w-full max-w-[260px] h-9"
           />
         )}
         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -216,6 +229,45 @@ export const AttachmentView: React.FC<AttachmentViewProps> = ({
   }
 
   if (isVideo) {
+    const isCircularVideo = /^(video-note|video-reply|video-reaction)-/i.test(name || '');
+    const isReactionVideo = /^video-reaction-/i.test(name || '');
+    const isReplyVideo = /^video-reply-/i.test(name || '');
+
+    if (isCircularVideo) {
+      const badgeLabel = isReactionVideo
+        ? 'Video reaction'
+        : isReplyVideo
+          ? 'Video reply'
+          : 'Video note';
+      return (
+        <div className="space-y-1.5 flex flex-col items-center">
+          {loading ? (
+            <div className="w-52 h-52 sm:w-56 sm:h-56 rounded-full bg-black/20 animate-pulse" />
+          ) : error || !blobUrl ? (
+            <p className="text-xs opacity-80">Unable to load video ({name})</p>
+          ) : (
+            <CircularVideoPlayer
+              src={blobUrl}
+              size="md"
+              badgeLabel={badgeLabel}
+              onError={() => setError(true)}
+            />
+          )}
+          <button
+            type="button"
+            onClick={handleDownload}
+            className={`inline-flex items-center gap-1.5 text-[11px] hover:underline cursor-pointer ${
+              isOwn ? 'text-blue-100' : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            {encrypted && <Lock className="w-3 h-3 shrink-0" />}
+            <Download className="w-3 h-3 shrink-0" />
+            <span className="truncate max-w-[180px]">{name}</span>
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-1.5">
         {loading ? (

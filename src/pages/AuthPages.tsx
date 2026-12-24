@@ -99,6 +99,39 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
     });
   };
 
+  const showApiAuthError = (err: ApiError) => {
+    console.error(
+      '[Deep Connect Auth API Error]',
+      err.status,
+      err.code,
+      err.reason || '',
+      err.message,
+    );
+    let message = err.message;
+    switch (err.reason) {
+      case 'TOKEN_NOT_YET_VALID':
+        message =
+          'Your device clock appears slightly out of sync with the server. Please check your date/time and try again.';
+        break;
+      case 'PROJECT_MISMATCH':
+      case 'ISSUER_MISMATCH':
+        message =
+          'Authentication configuration mismatch between client and server. Please refresh and try again.';
+        break;
+      case 'CERT_FETCH_FAILED':
+        message =
+          'The server could not reach Google to verify your sign-in right now. Please try again in a moment.';
+        break;
+      case 'MISSING_EMAIL':
+        message =
+          'Your sign-in account did not provide an email address. Please try a different account or Google Sign-In.';
+        break;
+      default:
+        break;
+    }
+    setError({ code: err.reason || err.code, message });
+  };
+
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     clearFeedback();
@@ -124,8 +157,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
     } catch (err) {
       onAuthAbort?.();
       if (err instanceof ApiError) {
-        console.error('[Deep Connect Auth API Error]', err.status, err.code, err.message);
-        setError({ message: err.message });
+        showApiAuthError(err);
       } else {
         showFirebaseError(err);
       }
@@ -196,8 +228,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
     } catch (err) {
       onAuthAbort?.();
       if (err instanceof ApiError) {
-        console.error('[Deep Connect Auth API Error]', err.status, err.code, err.message);
-        setError({ message: err.message });
+        showApiAuthError(err);
       } else {
         showFirebaseError(err);
       }
@@ -249,8 +280,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
     } catch (err) {
       onAuthAbort?.();
       if (err instanceof ApiError) {
-        console.error('[Deep Connect Auth API Error]', err.status, err.code, err.message);
-        setError({ message: err.message });
+        showApiAuthError(err);
       } else {
         showFirebaseError(err);
       }

@@ -159,7 +159,10 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ onOpenOnMap }) => {
 
       const res = await fetch('/api/ai/analyze-doc', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Firebase-Id-Token': token,
+        },
         body: form,
       });
       const data = await res.json();
@@ -209,7 +212,10 @@ export const AIStudioView: React.FC<AIStudioViewProps> = ({ onOpenOnMap }) => {
 
       const res = await fetch('/api/ai/semantic-search', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Firebase-Id-Token': token,
+        },
         body: form,
       });
       const data = await res.json();

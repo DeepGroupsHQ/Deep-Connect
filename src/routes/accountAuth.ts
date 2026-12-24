@@ -311,13 +311,21 @@ export function registerAccountAuthRoutes(app: Express): void {
   // Exchange a verified Google/Firebase ID token for a durable 30-day DB-backed session token + HttpOnly cookie
   app.post('/api/auth/session', async (req, res) => {
     try {
+      const rawFirebaseHeader = req.headers['x-firebase-id-token'];
+      const firebaseHeader =
+        typeof rawFirebaseHeader === 'string'
+          ? rawFirebaseHeader.trim()
+          : Array.isArray(rawFirebaseHeader) && typeof rawFirebaseHeader[0] === 'string'
+            ? rawFirebaseHeader[0].trim()
+            : '';
       const authHeader = req.headers.authorization;
       const bodyToken =
         typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
       const rawToken =
-        authHeader && authHeader.startsWith('Bearer ')
+        firebaseHeader ||
+        (authHeader && authHeader.startsWith('Bearer ')
           ? authHeader.slice('Bearer '.length).trim()
-          : bodyToken;
+          : bodyToken);
 
       if (!rawToken) {
         clearSessionCookie(res, req);
@@ -438,11 +446,17 @@ export function registerAccountAuthRoutes(app: Express): void {
       }
 
       const verified = await verifyAnyBearerTokenWithMeta(extracted.token);
-      if (!verified) {
-        if (extracted.source === 'cookie') {
+      if (!verified.user) {
+        if (extracted.hasLegacyCookie) {
           clearSessionCookie(res, req);
         }
-        res.json({ authenticated: false, user: null, token: null, sessionExpired: true });
+        res.json({
+          authenticated: false,
+          user: null,
+          token: null,
+          sessionExpired: true,
+          reason: verified.reason,
+        });
         return;
       }
 

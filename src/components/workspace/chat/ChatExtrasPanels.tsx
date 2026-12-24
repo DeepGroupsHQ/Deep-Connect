@@ -12,6 +12,7 @@ import {
   MapPin,
   Mic,
   Music,
+  Play,
   Plus,
   Search,
   Sparkles,
@@ -20,9 +21,17 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { apiFetch, formatFileSize, formatRelativeTime } from '../../../lib/api.ts';
+import {
+  apiFetch,
+  fetchAuthorizedArrayBuffer,
+  fetchAuthorizedBlobUrl,
+  formatFileSize,
+  formatRelativeTime,
+} from '../../../lib/api.ts';
+import { decryptFileForChannel } from '../../../lib/e2ee.ts';
 import type { ChatMessage, DirectoryUser } from '../../../types/deepconnect.ts';
 import { UserAvatar } from '../../BrandLogo.tsx';
+import { AnimatedAudioWaveform } from './AnimatedAudioWaveform.tsx';
 
 // =========================================================================
 // 1. POLL CREATOR MODAL
@@ -536,14 +545,294 @@ export const StarredMessagesModal: React.FC<{
 // =========================================================================
 // 5. SHARED MEDIA DASHBOARD (5 TABS: MEDIA, DOCUMENTS, LINKS, AUDIO, LOCATIONS)
 // =========================================================================
+const useAuthorizedAttachmentBlob = (
+  message: ChatMessage,
+  channelKey: CryptoKey | null,
+) => {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(Boolean(message.attachmentUrl));
+  const [error, setError] = useState(false);
+
+  React.useEffect(() => {
+    if (!message.attachmentUrl) {
+      setLoading(false);
+      setError(true);
+      return;
+    }
+    if (message.attachmentEncrypted && (!channelKey || !message.attachmentIv)) {
+      setLoading(false);
+      setError(true);
+      return;
+    }
+
+    let active = true;
+    let createdUrl: string | null = null;
+    setLoading(true);
+    setError(false);
+
+    const load = async () => {
+      if (message.attachmentEncrypted && channelKey && message.attachmentIv) {
+        const encBuf = await fetchAuthorizedArrayBuffer(message.attachmentUrl!);
+        const decryptedBlob = await decryptFileForChannel(
+          channelKey,
+          message.conversationId,
+          message.keyVersion || 1,
+          encBuf,
+          message.attachmentIv,
+          message.attachmentMime || 'application/octet-stream',
+        );
+        return URL.createObjectURL(decryptedBlob);
+      }
+      return fetchAuthorizedBlobUrl(message.attachmentUrl!);
+    };
+
+    load()
+      .then((objUrl) => {
+        if (!active) {
+          URL.revokeObjectURL(objUrl);
+          return;
+        }
+        createdUrl = objUrl;
+        setBlobUrl(objUrl);
+      })
+      .catch(() => {
+        if (active) setError(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [
+    message.attachmentUrl,
+    message.attachmentEncrypted,
+    message.attachmentIv,
+    message.attachmentMime,
+    message.conversationId,
+    message.keyVersion,
+    channelKey,
+  ]);
+
+  return { blobUrl, loading, error };
+};
+
+const GalleryMediaThumbCard: React.FC<{
+  message: ChatMessage;
+  channelKey: CryptoKey | null;
+  onOpen: (item: { message: ChatMessage; url: string; isVideo: boolean }) => void;
+}> = ({ message, channelKey, onOpen }) => {
+  const isVideo = Boolean(
+    message.attachmentMime?.startsWith('video/') ||
+      /\.(mp4|webm|mov)$/i.test(message.attachmentName || ''),
+  );
+  const { blobUrl, loading, error } = useAuthorizedAttachmentBlob(message, channelKey);
+
+  return (
+    <button
+      type="button"
+      disabled={!blobUrl}
+      onClick={() => {
+        if (blobUrl) onOpen({ message, url: blobUrl, isVideo });
+      }}
+      className="group relative rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 overflow-hidden text-left transition-all hover:border-[#0866FF] hover:shadow-md cursor-pointer disabled:cursor-default"
+    >
+      <div className="aspect-square w-full bg-slate-200/70 dark:bg-black/40 relative overflow-hidden flex items-center justify-center">
+        {loading ? (
+          <div className="w-full h-full animate-pulse bg-slate-200 dark:bg-white/10" />
+        ) : error || !blobUrl ? (
+          <div className="flex flex-col items-center gap-1 text-slate-400 p-2 text-center">
+            {message.attachmentEncrypted && !channelKey ? (
+              <Lock className="w-5 h-5" />
+            ) : (
+              <ImageIcon className="w-5 h-5" />
+            )}
+            <span className="text-[10px]">
+              {message.attachmentEncrypted && !channelKey ? 'Encrypted' : 'Preview N/A'}
+            </span>
+          </div>
+        ) : isVideo ? (
+          <>
+            <video
+              src={blobUrl}
+              muted
+              playsInline
+              preload="metadata"
+              className="w-full h-full object-cover"
+            />
+            <span className="absolute inset-0 bg-black/25 group-hover:bg-black/35 flex items-center justify-center transition-colors">
+              <span className="w-9 h-9 rounded-full bg-black/60 text-white flex items-center justify-center border border-white/25">
+                <Play className="w-4 h-4 fill-current ml-0.5" />
+              </span>
+            </span>
+          </>
+        ) : (
+          <img
+            src={blobUrl}
+            alt={message.attachmentName || 'Shared media'}
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+          />
+        )}
+        {message.attachmentEncrypted && (
+          <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-black/55 text-white flex items-center justify-center">
+            <Lock className="w-2.5 h-2.5" />
+          </span>
+        )}
+      </div>
+      <div className="p-2 space-y-0.5">
+        <p className="text-[11px] font-semibold text-[#111115] dark:text-white truncate">
+          {message.attachmentName || (isVideo ? 'Video clip' : 'Photo')}
+        </p>
+        <p className="text-[10px] text-slate-400 truncate">
+          {message.senderDisplayName} · {formatRelativeTime(message.createdAt)}
+        </p>
+      </div>
+    </button>
+  );
+};
+
+const GalleryDocumentRow: React.FC<{
+  message: ChatMessage;
+  channelKey: CryptoKey | null;
+}> = ({ message, channelKey }) => {
+  const [downloading, setDownloading] = useState(false);
+  const [dlError, setDlError] = useState<string | null>(null);
+
+  const handleDownload = async () => {
+    if (!message.attachmentUrl || downloading) return;
+    setDownloading(true);
+    setDlError(null);
+    try {
+      let objUrl: string;
+      if (message.attachmentEncrypted) {
+        if (!channelKey || !message.attachmentIv) {
+          throw new Error('Channel key unavailable.');
+        }
+        const encBuf = await fetchAuthorizedArrayBuffer(message.attachmentUrl);
+        const decryptedBlob = await decryptFileForChannel(
+          channelKey,
+          message.conversationId,
+          message.keyVersion || 1,
+          encBuf,
+          message.attachmentIv,
+          message.attachmentMime || 'application/octet-stream',
+        );
+        objUrl = URL.createObjectURL(decryptedBlob);
+      } else {
+        objUrl = await fetchAuthorizedBlobUrl(message.attachmentUrl);
+      }
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = message.attachmentName || 'document';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objUrl), 4000);
+    } catch (err) {
+      setDlError(err instanceof Error ? err.message : 'Download failed.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-3.5 py-2.5 flex items-center justify-between gap-2">
+      <div className="min-w-0">
+        <p className="text-xs font-semibold text-[#111115] dark:text-white truncate flex items-center gap-1">
+          {message.attachmentEncrypted && <Lock className="w-3 h-3 text-slate-400 shrink-0" />}
+          <span className="truncate">{message.attachmentName || 'Document'}</span>
+        </p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          {message.attachmentSize ? formatFileSize(message.attachmentSize) : 'File'} ·{' '}
+          {message.senderDisplayName} · {formatRelativeTime(message.createdAt)}
+        </p>
+        {dlError && <p className="text-[10px] text-rose-500 mt-0.5">{dlError}</p>}
+      </div>
+      <button
+        type="button"
+        onClick={() => void handleDownload()}
+        disabled={downloading || !message.attachmentUrl}
+        aria-label={`Download ${message.attachmentName || 'document'}`}
+        className="p-2 rounded-lg text-[#0866FF] hover:bg-[#0866FF]/10 cursor-pointer disabled:opacity-50 shrink-0"
+      >
+        {downloading ? (
+          <Loader2 className="w-4 h-4 animate-spin" />
+        ) : (
+          <Download className="w-4 h-4" />
+        )}
+      </button>
+    </div>
+  );
+};
+
+const GalleryVoiceNoteCard: React.FC<{
+  message: ChatMessage;
+  channelKey: CryptoKey | null;
+  autoplayNext: boolean;
+}> = ({ message, channelKey, autoplayNext }) => {
+  const [failed, setFailed] = useState(false);
+  const { blobUrl, loading, error } = useAuthorizedAttachmentBlob(message, channelKey);
+
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-7 h-7 rounded-lg bg-[#0866FF]/12 text-[#0866FF] dark:text-[#60A5FA] flex items-center justify-center shrink-0">
+            <Music className="w-3.5 h-3.5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-[#111115] dark:text-white truncate flex items-center gap-1">
+              {message.attachmentEncrypted && <Lock className="w-3 h-3 text-slate-400 shrink-0" />}
+              <span className="truncate">{message.attachmentName || 'Voice Note'}</span>
+            </p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+              {message.attachmentSize ? formatFileSize(message.attachmentSize) : 'Audio'} ·{' '}
+              {message.senderDisplayName} · {formatRelativeTime(message.createdAt)}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="h-10 rounded-xl bg-slate-200/70 dark:bg-white/10 animate-pulse" />
+      ) : error || failed || !blobUrl ? (
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          {message.attachmentEncrypted && !channelKey
+            ? 'Encrypted voice note — channel key unavailable.'
+            : 'Audio preview unavailable.'}
+        </p>
+      ) : (
+        <AnimatedAudioWaveform
+          src={blobUrl}
+          seedKey={`${message.id}-${message.attachmentName || 'voice'}`}
+          variant="gallery"
+          compact
+          queueGroup={`gallery-audio-${message.conversationId}`}
+          autoplayNext={autoplayNext}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </div>
+  );
+};
+
 export const MediaGalleryModal: React.FC<{
   conversationId: number;
   chatTitle: string;
   onClose: () => void;
-}> = ({ conversationId, chatTitle, onClose }) => {
+  getChannelKey?: (conversationId: number, keyVersion?: number | null) => CryptoKey | null;
+}> = ({ conversationId, chatTitle, onClose, getChannelKey }) => {
   const [tab, setTab] = useState<'media' | 'documents' | 'links' | 'audio' | 'locations'>('media');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [autoplayAudio, setAutoplayAudio] = useState(true);
+  const [lightboxItem, setLightboxItem] = useState<{
+    message: ChatMessage;
+    url: string;
+    isVideo: boolean;
+  } | null>(null);
   const [mediaItems, setMediaItems] = useState<ChatMessage[]>([]);
   const [documentItems, setDocumentItems] = useState<ChatMessage[]>([]);
   const [audioItems, setAudioItems] = useState<ChatMessage[]>([]);
@@ -725,21 +1014,14 @@ export const MediaGalleryModal: React.FC<{
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {filteredMedia.map((m) => (
-                  <div
+                  <GalleryMediaThumbCard
                     key={m.id}
-                    className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 p-2.5 space-y-1"
-                  >
-                    <p className="text-[11px] font-semibold text-[#111115] dark:text-white truncate">
-                      {m.attachmentName || (m.messageType === 'gif' ? 'Animated GIF' : m.messageType === 'sticker' ? 'Sticker' : 'Media')}
-                    </p>
-                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                      {m.attachmentEncrypted ? 'E2EE Encrypted' : m.attachmentMime || m.messageType}
-                      {m.attachmentSize ? ` · ${formatFileSize(m.attachmentSize)}` : ''}
-                    </p>
-                    <p className="text-[10px] text-slate-400">
-                      {m.senderDisplayName} · {formatRelativeTime(m.createdAt)}
-                    </p>
-                  </div>
+                    message={m}
+                    channelKey={
+                      getChannelKey ? getChannelKey(m.conversationId, m.keyVersion) : null
+                    }
+                    onOpen={setLightboxItem}
+                  />
                 ))}
               </div>
             )
@@ -749,21 +1031,13 @@ export const MediaGalleryModal: React.FC<{
             ) : (
               <div className="space-y-2">
                 {filteredDocs.map((m) => (
-                  <div
+                  <GalleryDocumentRow
                     key={m.id}
-                    className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-3.5 py-2.5 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#111115] dark:text-white truncate">
-                        {m.attachmentName || 'Document'}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {m.attachmentSize ? formatFileSize(m.attachmentSize) : 'File'} ·{' '}
-                        {m.senderDisplayName} · {formatRelativeTime(m.createdAt)}
-                      </p>
-                    </div>
-                    <Download className="w-4 h-4 text-[#0866FF] shrink-0" />
-                  </div>
+                    message={m}
+                    channelKey={
+                      getChannelKey ? getChannelKey(m.conversationId, m.keyVersion) : null
+                    }
+                  />
                 ))}
               </div>
             )
@@ -771,27 +1045,30 @@ export const MediaGalleryModal: React.FC<{
             filteredAudio.length === 0 ? (
               <p className="py-12 text-center text-xs text-slate-500">No voice notes or audio files yet.</p>
             ) : (
-              <div className="space-y-2">
-                {filteredAudio.map((m) => (
-                  <div
-                    key={m.id}
-                    className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-3.5 py-2.5 flex items-center justify-between gap-2"
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 px-0.5">
+                  <span>Playback speed syncs across voice notes</span>
+                  <button
+                    type="button"
+                    onClick={() => setAutoplayAudio((v) => !v)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer transition-colors ${
+                      autoplayAudio
+                        ? 'bg-[#0866FF]/10 text-[#0866FF] border-[#0866FF]/35'
+                        : 'text-slate-500 border-slate-300 dark:border-white/15'
+                    }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-8 h-8 rounded-lg bg-rose-600/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                        <Music className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[#111115] dark:text-white truncate">
-                          {m.attachmentName || 'Voice Note'}
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {m.attachmentSize ? formatFileSize(m.attachmentSize) : 'Audio'} ·{' '}
-                          {m.senderDisplayName} · {formatRelativeTime(m.createdAt)}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
+                    Autoplay next: {autoplayAudio ? 'On' : 'Off'}
+                  </button>
+                </div>
+                {filteredAudio.map((m) => (
+                  <GalleryVoiceNoteCard
+                    key={m.id}
+                    message={m}
+                    autoplayNext={autoplayAudio}
+                    channelKey={
+                      getChannelKey ? getChannelKey(m.conversationId, m.keyVersion) : null
+                    }
+                  />
                 ))}
               </div>
             )
@@ -868,6 +1145,63 @@ export const MediaGalleryModal: React.FC<{
           )}
         </div>
       </div>
+
+      {lightboxItem && (
+        <div
+          onClick={() => setLightboxItem(null)}
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-3xl w-full rounded-2xl overflow-hidden bg-[#09090B] border border-white/15 shadow-2xl"
+          >
+            <div className="px-4 py-3 flex items-center justify-between gap-3 border-b border-white/10">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white truncate">
+                  {lightboxItem.message.attachmentName || (lightboxItem.isVideo ? 'Video' : 'Photo')}
+                </p>
+                <p className="text-[10px] text-slate-400">
+                  {lightboxItem.message.senderDisplayName} ·{' '}
+                  {formatRelativeTime(lightboxItem.message.createdAt)}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={lightboxItem.url}
+                  download={lightboxItem.message.attachmentName || 'media'}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setLightboxItem(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center justify-center bg-black max-h-[75vh] p-2">
+              {lightboxItem.isVideo ? (
+                <video
+                  src={lightboxItem.url}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="max-h-[72vh] max-w-full rounded-lg"
+                />
+              ) : (
+                <img
+                  src={lightboxItem.url}
+                  alt={lightboxItem.message.attachmentName || 'Media preview'}
+                  className="max-h-[72vh] max-w-full object-contain rounded-lg"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

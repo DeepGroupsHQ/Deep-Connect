@@ -3,12 +3,14 @@ import { auth, extractFirebaseErrorCode } from './firebase.ts';
 export class ApiError extends Error {
   status: number;
   code?: string;
+  reason?: string;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, reason?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.reason = reason;
   }
 }
 
@@ -100,7 +102,11 @@ export async function fetchFirebaseAuthenticatedUser<TUser = unknown>(
       data && typeof data === 'object' && 'code' in data
         ? String((data as { code: unknown }).code)
         : undefined;
-    throw new ApiError(errMsg, res.status, errCode);
+    const errReason =
+      data && typeof data === 'object' && 'reason' in data
+        ? String((data as { reason: unknown }).reason)
+        : undefined;
+    throw new ApiError(errMsg, res.status, errCode, errReason);
   }
 
   const user = data && typeof data === 'object' && 'user' in data ? (data as { user?: unknown }).user : null;
@@ -135,6 +141,8 @@ async function fetchWithAutoRefresh(
     headers.set('X-Requested-With', 'DeepConnect');
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
+      // Dedicated header avoids proxy/Cloud Run overrides or stripping of Authorization
+      headers.set('X-Firebase-Id-Token', token);
     }
     if (
       init.body &&
@@ -165,15 +173,30 @@ async function fetchWithAutoRefresh(
 
   // On 401 / auth error, force-refresh Firebase ID token ONCE and retry
   if (res.status === 401) {
+    let reason: string | undefined;
+    try {
+      const cloned = res.clone();
+      const ct = cloned.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const body = (await cloned.json()) as { reason?: unknown };
+        if (typeof body?.reason === 'string') reason = body.reason;
+      }
+    } catch {
+      // ignore clone parse errors
+    }
+
     const user = auth.currentUser;
-    if (user && !forceInitialRefresh) {
+    if (user && (!forceInitialRefresh || reason === 'TOKEN_NOT_YET_VALID')) {
       try {
+        if (reason === 'TOKEN_NOT_YET_VALID') {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
         const refreshedToken = await user.getIdToken(true);
         const retryRes = await fetch(url, {
           ...init,
           headers: buildHeaders(refreshedToken),
         });
-        if (retryRes.status === 401) {
+        if (retryRes.status === 401 && !forceInitialRefresh) {
           notifySessionExpired();
         }
         return retryRes;
@@ -183,9 +206,11 @@ async function fetchWithAutoRefresh(
           extractFirebaseErrorCode(err),
           err,
         );
-        notifySessionExpired();
+        if (!forceInitialRefresh) {
+          notifySessionExpired();
+        }
       }
-    } else if (!url.startsWith('/api/auth/')) {
+    } else if (!url.startsWith('/api/auth/') && !forceInitialRefresh) {
       notifySessionExpired();
     }
   }
@@ -213,7 +238,11 @@ export async function apiFetch<T = unknown>(
       typeof data === 'object' && data && 'code' in data
         ? String((data as { code: unknown }).code)
         : undefined;
-    throw new ApiError(errMsg, res.status, errCode);
+    const errReason =
+      typeof data === 'object' && data && 'reason' in data
+        ? String((data as { reason: unknown }).reason)
+        : undefined;
+    throw new ApiError(errMsg, res.status, errCode, errReason);
   }
 
   return data as T;
@@ -238,7 +267,11 @@ export async function apiUpload<T = unknown>(
       typeof data === 'object' && data && 'code' in data
         ? String((data as { code: unknown }).code)
         : undefined;
-    throw new ApiError(errMsg, res.status, errCode);
+    const errReason =
+      typeof data === 'object' && data && 'reason' in data
+        ? String((data as { reason: unknown }).reason)
+        : undefined;
+    throw new ApiError(errMsg, res.status, errCode, errReason);
   }
   return data as T;
 }

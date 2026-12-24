@@ -274,7 +274,10 @@ export const LiveAudioTools: React.FC = () => {
       form.append('audio', audioFile);
       const res = await fetch('/api/ai/transcribe', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Firebase-Id-Token': token,
+        },
         body: form,
       });
       const data = await res.json();

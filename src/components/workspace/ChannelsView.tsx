@@ -26,10 +26,15 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import { UserAvatar } from '../BrandLogo.tsx';
 import { SpotifyEmbedCard } from './SpotifyEmbedCard.tsx';
+import { AnimatedAudioWaveform } from './chat/AnimatedAudioWaveform.tsx';
+import { CircularVideoPlayer } from './chat/CircularVideoPlayer.tsx';
+import { VideoReplyModal, type VideoReplyPayload } from './chat/VideoReplyModal.tsx';
+import { VideoReplyPreviewModal } from './chat/VideoReplyPreviewModal.tsx';
 import { useMusicPlayer } from '../../contexts/MusicPlayerContext.tsx';
 import { formatSpotifyAttachmentMessage } from '../../lib/spotify.ts';
 import { apiFetch, formatRelativeTime, getActiveBearerToken } from '../../lib/api.ts';
@@ -106,6 +111,11 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({ autoOpenCreateToken 
   const [openCommentPostId, setOpenCommentPostId] = useState<number | null>(null);
   const [commentsByPost, setCommentsByPost] = useState<Record<number, ChannelCommentItem[]>>({});
   const [commentDraft, setCommentDraft] = useState('');
+  const [videoReplyPost, setVideoReplyPost] = useState<ChannelPostItem | null>(null);
+  const [pendingChannelVideoPreview, setPendingChannelVideoPreview] = useState<{
+    post: ChannelPostItem;
+    payload: VideoReplyPayload;
+  } | null>(null);
 
   // Report Channel Modal
   const [reportOpen, setReportOpen] = useState(false);
@@ -307,7 +317,10 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({ autoOpenCreateToken 
         form.append('media', postMedia);
         res = await fetch(`/api/channels/${activeChannel.id}/posts`, {
           method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'X-Firebase-Id-Token': token,
+          },
           body: form,
         });
       } else {
@@ -315,6 +328,7 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({ autoOpenCreateToken 
           method: 'POST',
           headers: {
             Authorization: `Bearer ${token}`,
+            'X-Firebase-Id-Token': token,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({ body: postBody.trim() }),
@@ -382,6 +396,52 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({ autoOpenCreateToken 
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to add comment.');
     }
+  };
+
+  const handleSendChannelVideoReply = async (
+    post: ChannelPostItem,
+    payload: VideoReplyPayload,
+  ) => {
+    setError(null);
+    const token = await getActiveBearerToken();
+    if (!token) throw new Error('Sign in required to send a video reply.');
+
+    const form = new FormData();
+    form.append('video', payload.file);
+    form.append('body', payload.caption || '');
+    form.append('reactionEmoji', payload.reactionEmoji || '');
+    form.append('replyKind', payload.kind);
+
+    const res = await fetch(`/api/channels/posts/${post.id}/comments`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'X-Firebase-Id-Token': token,
+      },
+      body: form,
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      comment?: ChannelCommentItem;
+      error?: string;
+    };
+    if (!res.ok || !data.comment) {
+      throw new Error(data.error || 'Unable to post video reply.');
+    }
+
+    setOpenCommentPostId(post.id);
+    setCommentsByPost((prev) => ({
+      ...prev,
+      [post.id]: [...(prev[post.id] || []), data.comment!],
+    }));
+    setPosts((prev) =>
+      prev.map((p) => (p.id === post.id ? { ...p, commentsCount: (p.commentsCount || 0) + 1 } : p)),
+    );
+    setVideoReplyPost(null);
+    setNotice(
+      payload.kind === 'video_reaction'
+        ? 'Video reaction posted to channel update.'
+        : 'Video reply posted to channel update.',
+    );
   };
 
   const handleCreatePoll = async (e: React.FormEvent) => {
@@ -938,12 +998,17 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({ autoOpenCreateToken 
                         />
                       )}
                       {post.mediaUrl && post.mediaType === 'audio' && (
-                        <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#09090B] border border-[#DFDDD5] dark:border-[#27272A] space-y-1.5">
+                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-[#DFDDD5] dark:border-[#27272A] space-y-2">
                           <p className="text-[11px] font-semibold text-[#0866FF] flex items-center gap-1.5">
                             <Mic className="w-3.5 h-3.5" />
                             Voice Update · {post.attachmentName || 'Audio clip'}
                           </p>
-                          <audio src={post.mediaUrl} controls className="w-full h-9" />
+                          <AnimatedAudioWaveform
+                            src={post.mediaUrl}
+                            seedKey={`ch-${post.id}-${post.attachmentName || ''}`}
+                            variant="channel"
+                            queueGroup={`channel-${activeChannel.id}`}
+                          />
                         </div>
                       )}
                       {post.mediaUrl && post.mediaType === 'document' && (
@@ -1008,21 +1073,32 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({ autoOpenCreateToken 
                         </div>
 
                         {activeChannel.allowComments !== false && (
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleComments(post.id)}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-[#0866FF] cursor-pointer"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            <span>{post.commentsCount || 0}</span>
-                          </button>
+                          <div className="inline-flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setVideoReplyPost(post)}
+                              title="Record video reply or reaction"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#0866FF] hover:text-[#0653D6] cursor-pointer"
+                            >
+                              <Video className="w-3.5 h-3.5" />
+                              <span>Video Reply</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleComments(post.id)}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-[#0866FF] cursor-pointer"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>{post.commentsCount || 0}</span>
+                            </button>
+                          </div>
                         )}
                       </div>
 
                       {/* Expandable Comments */}
                       {openCommentPostId === post.id && activeChannel.allowComments !== false && (
                         <div className="pt-3 border-t border-[#DFDDD5] dark:border-[#27272A] space-y-2.5">
-                          <div className="space-y-2 max-h-52 overflow-y-auto">
+                          <div className="space-y-2 max-h-80 overflow-y-auto">
                             {(commentsByPost[post.id] || []).length === 0 ? (
                               <p className="text-[11px] text-slate-500">No comments yet.</p>
                             ) : (
@@ -1033,14 +1109,38 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({ autoOpenCreateToken 
                                     avatarUrl={c.author?.avatarUrl || ''}
                                     size="sm"
                                   />
-                                  <div className="bg-slate-50 dark:bg-[#09090B] rounded-lg px-3 py-1.5 flex-1">
-                                    <p className="font-semibold text-[#111115] dark:text-white text-[11px]">
-                                      {c.author?.displayName || 'Member'}{' '}
+                                  <div className="bg-slate-50 dark:bg-[#09090B] rounded-xl px-3 py-2 flex-1 space-y-1.5">
+                                    <p className="font-semibold text-[#111115] dark:text-white text-[11px] flex items-center gap-1.5 flex-wrap">
+                                      <span>{c.author?.displayName || 'Member'}</span>
                                       <span className="font-normal text-slate-400">
                                         · {formatRelativeTime(c.createdAt)}
                                       </span>
+                                      {c.mediaUrl && c.mediaType === 'video' && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-[#0866FF]/10 text-[#0866FF] text-[10px] font-semibold">
+                                          {c.reactionEmoji ? `${c.reactionEmoji} ` : ''}
+                                          {c.replyKind === 'video_reaction'
+                                            ? 'Video Reaction'
+                                            : 'Video Reply'}
+                                        </span>
+                                      )}
                                     </p>
-                                    <p className="text-slate-700 dark:text-slate-300">{c.body}</p>
+                                    {c.mediaUrl && c.mediaType === 'video' && (
+                                      <div className="pt-0.5">
+                                        <CircularVideoPlayer
+                                          src={c.mediaUrl}
+                                          size="sm"
+                                          reactionEmoji={c.reactionEmoji}
+                                          badgeLabel={
+                                            c.replyKind === 'video_reaction'
+                                              ? 'Reaction'
+                                              : 'Reply'
+                                          }
+                                        />
+                                      </div>
+                                    )}
+                                    {c.body && (
+                                      <p className="text-slate-700 dark:text-slate-300">{c.body}</p>
+                                    )}
                                   </div>
                                 </div>
                               ))
@@ -1050,11 +1150,19 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({ autoOpenCreateToken 
                             onSubmit={(e) => void handleSubmitComment(e, post.id)}
                             className="flex items-center gap-2"
                           >
+                            <button
+                              type="button"
+                              onClick={() => setVideoReplyPost(post)}
+                              title="Record video reply or reaction"
+                              className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[#0866FF] hover:bg-blue-50 dark:hover:bg-blue-950/30 cursor-pointer shrink-0"
+                            >
+                              <Video className="w-4 h-4" />
+                            </button>
                             <input
                               type="text"
                               value={commentDraft}
                               onChange={(e) => setCommentDraft(e.target.value)}
-                              placeholder="Write a comment..."
+                              placeholder="Write a comment or send a video reply..."
                               className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#09090B] text-[#111115] dark:text-white"
                             />
                             <button
@@ -1563,6 +1671,53 @@ export const ChannelsView: React.FC<ChannelsViewProps> = ({ autoOpenCreateToken 
             </form>
           </div>
         </div>
+      )}
+
+      {/* Channel Post Video Reply & Reaction Recorder */}
+      {videoReplyPost && activeChannel && (
+        <VideoReplyModal
+          title="Channel Video Reply"
+          contextLabel={`Replying to ${activeChannel.name}`}
+          contextPreview={
+            videoReplyPost.body.slice(0, 90) ||
+            (videoReplyPost.mediaType ? `${videoReplyPost.mediaType} update` : 'Channel update')
+          }
+          onRecorded={(payload) => {
+            setPendingChannelVideoPreview({ post: videoReplyPost, payload });
+            setVideoReplyPost(null);
+          }}
+          onSend={(payload) => handleSendChannelVideoReply(videoReplyPost, payload)}
+          onClose={() => setVideoReplyPost(null)}
+        />
+      )}
+
+      {/* Channel Video Reply & Reaction Preview Modal */}
+      {pendingChannelVideoPreview && activeChannel && (
+        <VideoReplyPreviewModal
+          payload={pendingChannelVideoPreview.payload}
+          contextLabel={`Posting to ${activeChannel.name}`}
+          contextPreview={
+            pendingChannelVideoPreview.post.body.slice(0, 90) ||
+            (pendingChannelVideoPreview.post.mediaType
+              ? `${pendingChannelVideoPreview.post.mediaType} update`
+              : 'Channel update')
+          }
+          sendLabel={
+            pendingChannelVideoPreview.payload.kind === 'video_reaction'
+              ? 'Post Reaction'
+              : 'Post Video Reply'
+          }
+          onRetake={() => {
+            const p = pendingChannelVideoPreview.post;
+            setPendingChannelVideoPreview(null);
+            setVideoReplyPost(p);
+          }}
+          onConfirmSend={async (finalPayload) => {
+            await handleSendChannelVideoReply(pendingChannelVideoPreview.post, finalPayload);
+            setPendingChannelVideoPreview(null);
+          }}
+          onClose={() => setPendingChannelVideoPreview(null)}
+        />
       )}
     </div>
   );

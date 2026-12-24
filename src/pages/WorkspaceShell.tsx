@@ -1605,6 +1605,7 @@ const WorkspaceShellInner: React.FC<WorkspaceShellInnerProps> = ({
         xhr.withCredentials = true;
         xhr.setRequestHeader('X-Requested-With', 'DeepConnect');
         xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        xhr.setRequestHeader('X-Firebase-Id-Token', token);
         xhr.upload.onprogress = (evt) => {
           if (evt.lengthComputable && evt.total > 0) {
             const pct = Math.min(98, 25 + Math.round((evt.loaded / evt.total) * 73));

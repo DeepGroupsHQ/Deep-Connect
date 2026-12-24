@@ -57,6 +57,7 @@ import {
   verifyPassword,
 } from './src/lib/auth-crypto.ts';
 import {
+  extractRequestToken,
   requireAdmin,
   requireAuth,
   verifyAnyBearerToken,
@@ -2555,13 +2556,9 @@ async function startServer() {
       return;
     }
 
-    // Require Bearer auth header
-    const authHeader = req.headers.authorization;
-    const token =
-      authHeader && authHeader.startsWith('Bearer ')
-        ? authHeader.slice('Bearer '.length).trim()
-        : '';
-    const user = token ? await verifyAnyBearerToken(token) : null;
+    // Require verified auth token (dedicated header, Bearer, or session cookie)
+    const extracted = extractRequestToken(req);
+    const user = extracted ? await verifyAnyBearerToken(extracted.token) : null;
     if (!user || user.status === 'suspended') {
       res.status(401).json({ error: 'Authentication required to access files.' });
       return;

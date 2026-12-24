@@ -166,6 +166,37 @@ const audioTranscribeUpload = multer({
   },
 });
 
+let _audioAiClient: GoogleGenAI | null = null;
+function getAudioAiClient(): GoogleGenAI {
+  const apiKey = process.env['GEMINI_API_KEY'] || '';
+  if (!apiKey) {
+    throw new Error(
+      'GEMINI_API_KEY is not configured on the server. Add it in environment secrets to enable Deep Connect AI.',
+    );
+  }
+  if (!_audioAiClient) {
+    _audioAiClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return _audioAiClient;
+}
+
+const subtitleMediaUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const clean = file.mimetype.split(';')[0].trim().toLowerCase();
+    if (!ALLOWED_AUDIO_MIMES.has(clean) && !ALLOWED_MEDIA_MIMES.has(clean)) {
+      cb(new Error('Unsupported audio or video format for subtitle generation.'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env['GEMINI_API_KEY'] || '';
   if (!apiKey) {
@@ -173,7 +204,10 @@ function getAiClient(): GoogleGenAI {
       'GEMINI_API_KEY is not configured on the server. Add it in environment secrets to enable Deep Connect AI.',
     );
   }
-  return new GoogleGenAI({ apiKey });
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
 }
 
 function isSafeFilename(name: string): boolean {
@@ -1622,6 +1656,65 @@ export function registerWhatsAppRoutes(app: Express) {
     }
   });
 
+  const CHANNEL_VIDEO_COMMENT_PREFIX = '[[DC_VIDEO_REPLY]]';
+
+  interface ChannelVideoCommentMeta {
+    mediaUrl: string;
+    mediaType: 'video';
+    attachmentName: string;
+    attachmentMime: string;
+    reactionEmoji: string | null;
+    replyKind: 'video_reply' | 'video_reaction';
+    caption: string;
+  }
+
+  const encodeChannelVideoComment = (meta: ChannelVideoCommentMeta): string =>
+    `${CHANNEL_VIDEO_COMMENT_PREFIX}${JSON.stringify(meta)}`;
+
+  const decodeChannelComment = (rawBody: string) => {
+    if (typeof rawBody === 'string' && rawBody.startsWith(CHANNEL_VIDEO_COMMENT_PREFIX)) {
+      try {
+        const parsed = JSON.parse(
+          rawBody.slice(CHANNEL_VIDEO_COMMENT_PREFIX.length),
+        ) as Partial<ChannelVideoCommentMeta>;
+        if (
+          parsed &&
+          typeof parsed.mediaUrl === 'string' &&
+          parsed.mediaUrl.startsWith('/api/channels/media/')
+        ) {
+          return {
+            body: typeof parsed.caption === 'string' ? parsed.caption : '',
+            mediaUrl: parsed.mediaUrl,
+            mediaType: 'video' as const,
+            attachmentName:
+              typeof parsed.attachmentName === 'string' ? parsed.attachmentName : 'video-reply.webm',
+            attachmentMime:
+              typeof parsed.attachmentMime === 'string' ? parsed.attachmentMime : 'video/webm',
+            reactionEmoji:
+              typeof parsed.reactionEmoji === 'string' && parsed.reactionEmoji.trim()
+                ? parsed.reactionEmoji.trim().slice(0, 16)
+                : null,
+            replyKind:
+              parsed.replyKind === 'video_reaction'
+                ? ('video_reaction' as const)
+                : ('video_reply' as const),
+          };
+        }
+      } catch {
+        // Fallback to plain text if metadata JSON is malformed
+      }
+    }
+    return {
+      body: rawBody,
+      mediaUrl: null,
+      mediaType: null,
+      attachmentName: null,
+      attachmentMime: null,
+      reactionEmoji: null,
+      replyKind: null,
+    };
+  };
+
   app.get('/api/channels/posts/:postId/comments', requireAuth, async (req: AuthRequest, res) => {
     try {
       const postId = Number(req.params['postId']);
@@ -1642,18 +1735,27 @@ export function registerWhatsAppRoutes(app: Express) {
         .orderBy(channelPostComments.createdAt)
         .limit(100);
       res.json({
-        comments: rows.map((r) => ({
-          id: r.comment.id,
-          postId: r.comment.postId,
-          body: r.comment.body,
-          createdAt: r.comment.createdAt,
-          author: {
-            id: r.comment.userId,
-            displayName: r.displayName || 'Member',
-            username: r.username || 'member',
-            avatarUrl: r.avatarUrl || '',
-          },
-        })),
+        comments: rows.map((r) => {
+          const decoded = decodeChannelComment(r.comment.body);
+          return {
+            id: r.comment.id,
+            postId: r.comment.postId,
+            body: decoded.body,
+            mediaUrl: decoded.mediaUrl,
+            mediaType: decoded.mediaType,
+            attachmentName: decoded.attachmentName,
+            attachmentMime: decoded.attachmentMime,
+            reactionEmoji: decoded.reactionEmoji,
+            replyKind: decoded.replyKind,
+            createdAt: r.comment.createdAt,
+            author: {
+              id: r.comment.userId,
+              displayName: r.displayName || 'Member',
+              username: r.username || 'member',
+              avatarUrl: r.avatarUrl || '',
+            },
+          };
+        }),
       });
     } catch (error) {
       console.error('Channel comments error:', error);
@@ -1661,55 +1763,124 @@ export function registerWhatsAppRoutes(app: Express) {
     }
   });
 
-  app.post('/api/channels/posts/:postId/comments', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const postId = Number(req.params['postId']);
-      const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
-      if (!Number.isInteger(postId) || body.length < 1 || body.length > 500) {
-        res.status(400).json({ error: 'Comment must be between 1 and 500 characters.' });
+  app.post(
+    '/api/channels/posts/:postId/comments',
+    requireAuth,
+    (req, res, next) => {
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (ct.includes('multipart/form-data')) {
+        channelMediaUpload.single('video')(req, res, (err) => {
+          if (err) {
+            res.status(400).json({ error: err.message || 'Invalid video upload.' });
+            return;
+          }
+          next();
+        });
         return;
       }
-      const [post] = await db
-        .select()
-        .from(channelPosts)
-        .where(eq(channelPosts.id, postId))
-        .limit(1);
-      if (!post) {
-        res.status(404).json({ error: 'Channel post not found.' });
-        return;
-      }
-      const [chan] = await db
-        .select()
-        .from(channels)
-        .where(eq(channels.id, post.channelId))
-        .limit(1);
-      if (!chan || !chan.allowComments) {
-        res.status(403).json({ error: 'Comments are disabled on this channel.' });
-        return;
-      }
-      const [created] = await db
-        .insert(channelPostComments)
-        .values({ postId, userId: req.authUser!.id, body })
-        .returning();
-      res.status(201).json({
-        comment: {
-          id: created.id,
-          postId: created.postId,
-          body: created.body,
-          createdAt: created.createdAt,
-          author: {
-            id: req.authUser!.id,
-            displayName: req.authUser!.displayName,
-            username: req.authUser!.username,
-            avatarUrl: req.authUser!.avatarUrl,
+      next();
+    },
+    async (req: AuthRequest, res) => {
+      try {
+        const postId = Number(req.params['postId']);
+        if (!Number.isInteger(postId)) {
+          if (req.file?.path) fs.unlink(req.file.path, () => {});
+          res.status(400).json({ error: 'Invalid post ID.' });
+          return;
+        }
+
+        const [post] = await db
+          .select()
+          .from(channelPosts)
+          .where(eq(channelPosts.id, postId))
+          .limit(1);
+        if (!post) {
+          if (req.file?.path) fs.unlink(req.file.path, () => {});
+          res.status(404).json({ error: 'Channel post not found.' });
+          return;
+        }
+        const [chan] = await db
+          .select()
+          .from(channels)
+          .where(eq(channels.id, post.channelId))
+          .limit(1);
+        if (!chan || !chan.allowComments) {
+          if (req.file?.path) fs.unlink(req.file.path, () => {});
+          res.status(403).json({ error: 'Comments are disabled on this channel.' });
+          return;
+        }
+
+        let storedBody = '';
+        if (req.file) {
+          const cleanMime = req.file.mimetype.split(';')[0].trim().toLowerCase();
+          if (!cleanMime.startsWith('video/')) {
+            fs.unlink(req.file.path, () => {});
+            res.status(400).json({ error: 'Only video files are allowed for video replies.' });
+            return;
+          }
+          const rawCaption = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+          if (rawCaption.length > 160) {
+            fs.unlink(req.file.path, () => {});
+            res.status(400).json({ error: 'Video reply caption must be 160 characters or fewer.' });
+            return;
+          }
+          const rawEmoji =
+            typeof req.body?.reactionEmoji === 'string' ? req.body.reactionEmoji.trim() : '';
+          const reactionEmoji = rawEmoji ? rawEmoji.slice(0, 16) : null;
+          const replyKind =
+            req.body?.replyKind === 'video_reaction' ? 'video_reaction' : 'video_reply';
+
+          storedBody = encodeChannelVideoComment({
+            mediaUrl: `/api/channels/media/${req.file.filename}`,
+            mediaType: 'video',
+            attachmentName: path.basename(req.file.originalname || `${replyKind}.webm`).slice(0, 120),
+            attachmentMime: cleanMime,
+            reactionEmoji,
+            replyKind,
+            caption: rawCaption,
+          });
+        } else {
+          const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+          if (body.length < 1 || body.length > 500) {
+            res.status(400).json({ error: 'Comment must be between 1 and 500 characters.' });
+            return;
+          }
+          storedBody = body;
+        }
+
+        const [created] = await db
+          .insert(channelPostComments)
+          .values({ postId, userId: req.authUser!.id, body: storedBody })
+          .returning();
+        const decoded = decodeChannelComment(created.body);
+
+        res.status(201).json({
+          comment: {
+            id: created.id,
+            postId: created.postId,
+            body: decoded.body,
+            mediaUrl: decoded.mediaUrl,
+            mediaType: decoded.mediaType,
+            attachmentName: decoded.attachmentName,
+            attachmentMime: decoded.attachmentMime,
+            reactionEmoji: decoded.reactionEmoji,
+            replyKind: decoded.replyKind,
+            createdAt: created.createdAt,
+            author: {
+              id: req.authUser!.id,
+              displayName: req.authUser!.displayName,
+              username: req.authUser!.username,
+              avatarUrl: req.authUser!.avatarUrl,
+            },
           },
-        },
-      });
-    } catch (error) {
-      console.error('Create channel comment error:', error);
-      res.status(500).json({ error: 'Unable to post comment.' });
-    }
-  });
+        });
+      } catch (error) {
+        if (req.file?.path) fs.unlink(req.file.path, () => {});
+        console.error('Create channel comment error:', error);
+        res.status(500).json({ error: 'Unable to post comment.' });
+      }
+    },
+  );
 
   app.get('/api/channels/:id/polls', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -3131,6 +3302,143 @@ export function registerWhatsAppRoutes(app: Express) {
         });
         console.error('Voice-to-text transcribe error:', error);
         const msg = error instanceof Error ? error.message : 'Voice transcription failed.';
+        res.status(502).json({ error: msg });
+      }
+    },
+  );
+
+  // =========================================================================
+  // AUTO-SUBTITLES FOR RECORDED VIDEO REPLIES (GEMINI 3.5 TRANSCRIBE v1beta)
+  // =========================================================================
+  app.post(
+    '/api/ai/messaging/video-subtitles',
+    requireAuth,
+    (req, res, next) => {
+      subtitleMediaUpload.single('media')(req, res, (err) => {
+        if (err) {
+          res.status(400).json({
+            error: err instanceof Error ? err.message : 'Media upload failed for subtitles.',
+          });
+          return;
+        }
+        next();
+      });
+    },
+    async (req: AuthRequest, res) => {
+      const model = 'gemini-3.5-transcribe';
+      try {
+        if (!req.file) {
+          res.status(400).json({ error: 'Recorded audio or video file is required.' });
+          return;
+        }
+
+        const rawDuration = Number(req.body?.durationSec);
+        const durationSec =
+          Number.isFinite(rawDuration) && rawDuration > 0
+            ? Math.min(120, Math.max(1, rawDuration))
+            : 10;
+
+        await enforceAiQuota(req.authUser!, 'transcribe', model);
+        const base64Data = req.file.buffer.toString('base64');
+        const cleanMime = req.file.mimetype.split(';')[0].trim().toLowerCase() || 'audio/webm';
+        const isVideo = cleanMime.startsWith('video/');
+
+        let transcript = '';
+        if (isVideo) {
+          // Multimodal video fallback via Interactions API if client did not provide a separate audio track
+          const ai = getAiClient();
+          const interaction = await ai.interactions.create({
+            model: 'gemini-helium',
+            input: [
+              { type: 'video', mime_type: cleanMime, data: base64Data },
+              {
+                type: 'text',
+                text: 'Transcribe the spoken words in this short video reply verbatim in the original spoken language (English, Telugu, Hindi, or mixed). Return ONLY the spoken text with no timestamps or commentary. If there is no speech, return EMPTY.',
+              },
+            ],
+            store: false,
+          });
+          transcript = (interaction.output_text || '').trim();
+        } else {
+          const audioAi = getAudioAiClient();
+          const interaction = await audioAi.interactions.create({
+            model,
+            input: [
+              { type: 'audio', mime_type: cleanMime, data: base64Data },
+              {
+                type: 'text',
+                text: 'Transcribe this spoken audio verbatim in the original spoken language (English, Telugu, Hindi, or mixed). Return ONLY the spoken text with no timestamps or extra labels. If there is no clear speech, return EMPTY.',
+              },
+            ],
+            store: false,
+          });
+          transcript = (interaction.output_text || '').trim();
+        }
+
+        if (!transcript || transcript.toUpperCase() === 'EMPTY') {
+          res.json({ transcript: '', cues: [], model });
+          return;
+        }
+
+        const words = transcript.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+        const chunks: string[] = [];
+        let cur: string[] = [];
+        for (const w of words) {
+          const cand = [...cur, w].join(' ');
+          const ends = /[.!?]$/.test(cur[cur.length - 1] || '');
+          if (cur.length > 0 && (cur.length >= 6 || cand.length > 34 || ends)) {
+            chunks.push(cur.join(' '));
+            cur = [w];
+          } else {
+            cur.push(w);
+          }
+        }
+        if (cur.length > 0) chunks.push(cur.join(' '));
+
+        const totalChars = chunks.reduce((sum, c) => sum + Math.max(1, c.length), 0);
+        let cursor = 0;
+        const cues = chunks.map((text, idx) => {
+          const share = (Math.max(1, text.length) / totalChars) * durationSec;
+          const startSec = Number(cursor.toFixed(2));
+          const endSec =
+            idx === chunks.length - 1
+              ? Number(durationSec.toFixed(2))
+              : Number((cursor + share).toFixed(2));
+          cursor += share;
+          return {
+            startSec,
+            endSec: Math.max(startSec + 0.35, endSec),
+            text,
+          };
+        });
+
+        await recordAiUsage({
+          userId: req.authUser!.id,
+          feature: 'transcribe',
+          model,
+          inputChars: Math.round(req.file.size / 10),
+          outputChars: transcript.length,
+        });
+
+        res.json({ transcript, cues, model });
+      } catch (error) {
+        if (error instanceof AiQuotaError) {
+          res.status(error.status).json({
+            error: error.message,
+            code: error.code,
+            resetsAt: error.resetsAt,
+          });
+          return;
+        }
+        await recordAiUsage({
+          userId: req.authUser!.id,
+          feature: 'transcribe',
+          model,
+          status: 'error',
+        });
+        console.error('AI video subtitles error:', error);
+        const msg =
+          error instanceof Error ? error.message : 'Unable to generate video subtitles.';
         res.status(502).json({ error: msg });
       }
     },

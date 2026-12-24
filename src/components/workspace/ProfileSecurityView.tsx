@@ -1268,7 +1268,7 @@ export const ProfileSecurityView: React.FC<ProfileSecurityViewProps> = ({
                         <div className="space-y-1">
                           <h3 className="font-display text-lg font-bold text-[#111318] dark:text-white flex items-center gap-1.5">
                             {currentUser.displayName}
-                            {currentUser.deepIdVerified && (
+                            {(currentUser.isVerifiedBadge || currentUser.deepIdVerified) && (
                               <BadgeCheck className="w-4 h-4 text-[#0866FF]" />
                             )}
                           </h3>
@@ -1589,7 +1589,7 @@ export const ProfileSecurityView: React.FC<ProfileSecurityViewProps> = ({
                           Account Verification (Deep ID)
                         </h3>
                         <p className="text-xs text-[#525763] dark:text-[#A1A1AA]">
-                          {currentUser.deepIdVerified
+                          {currentUser.isVerifiedBadge || currentUser.deepIdVerified
                             ? 'Your Deep Connect identity is verified with a Deep ID badge.'
                             : currentUser.verificationStatus === 'pending'
                               ? 'Your verification request is currently under review by Deep Technologies.'
@@ -1597,10 +1597,15 @@ export const ProfileSecurityView: React.FC<ProfileSecurityViewProps> = ({
                         </p>
                       </div>
                       <span className="text-xs font-semibold text-[#0866FF] dark:text-blue-400 capitalize">
-                        Status: {currentUser.deepIdVerified ? 'Verified' : currentUser.verificationStatus || 'Unverified'}
+                        Status:{' '}
+                        {currentUser.isVerifiedBadge || currentUser.deepIdVerified
+                          ? 'Verified'
+                          : currentUser.verificationStatus || 'Unverified'}
                       </span>
                     </div>
-                    {!currentUser.deepIdVerified && currentUser.verificationStatus !== 'pending' && (
+                    {!currentUser.isVerifiedBadge &&
+                      !currentUser.deepIdVerified &&
+                      currentUser.verificationStatus !== 'pending' && (
                       <form onSubmit={handleRequestAccountBadge} className="flex flex-wrap gap-2">
                         <input
                           type="text"
@@ -2358,7 +2363,7 @@ export const ProfileSecurityView: React.FC<ProfileSecurityViewProps> = ({
                               )}
                             </p>
                             <p className="text-[11px] text-[#525763] dark:text-[#A1A1AA]">
-                              IP: {s.ipAddress || 'Web'} · Active {formatRelativeTime(s.lastActiveAt)}
+                              IP: {s.ipHint || 'Web'} · Active {formatRelativeTime(s.lastActiveAt)}
                             </p>
                           </div>
                           {!s.isCurrent && (
@@ -2541,9 +2546,17 @@ export const ProfileSecurityView: React.FC<ProfileSecurityViewProps> = ({
                     {spamResult && (
                       <div className="p-3.5 rounded-xl bg-[#F4F3EF] dark:bg-[#18181D] text-xs space-y-1">
                         <p className="font-semibold text-[#111318] dark:text-white">
-                          Verdict: <span className="uppercase">{spamResult.verdict}</span> (Risk Score:{' '}
-                          {spamResult.riskScore}/100)
+                          Verdict:{' '}
+                          <span className="uppercase">
+                            {spamResult.isSpam ? 'Spam / Risky' : 'Safe'}
+                          </span>{' '}
+                          (Risk Level: <span className="uppercase">{spamResult.riskLevel}</span>)
                         </p>
+                        {spamResult.recommendation && (
+                          <p className="text-[#525763] dark:text-[#A1A1AA]">
+                            {spamResult.recommendation}
+                          </p>
+                        )}
                         {spamResult.reasons?.length > 0 && (
                           <p className="text-[#525763] dark:text-[#A1A1AA]">
                             Signals: {spamResult.reasons.join(', ')}
@@ -3434,15 +3447,31 @@ export const ProfileSecurityView: React.FC<ProfileSecurityViewProps> = ({
                           Deep AI Usage &amp; Smart Features
                         </h3>
                         <span className="font-mono text-xs text-[#525763] dark:text-[#A1A1AA] tabular-nums">
-                          {aiQuota.usedToday} / {aiQuota.dailyLimit} today
+                          {aiQuota.usedUnitsToday} / {aiQuota.dailyLimitUnits} today
                         </span>
                       </div>
                       <div className="divide-y divide-[#DFDDD5]/70 dark:divide-[#27272A]">
                         {[
-                          { key: 'smartReplies', label: 'Smart Reply Suggestions', val: aiQuota.preferences.smartReplies },
-                          { key: 'chatSummary', label: 'AI Chat Summaries', val: aiQuota.preferences.chatSummary },
-                          { key: 'captionWriter', label: 'Post & Reel Caption Writer', val: aiQuota.preferences.captionWriter },
-                          { key: 'semanticSearch', label: 'Semantic Memory Search', val: aiQuota.preferences.semanticSearch },
+                          {
+                            key: 'smartReplies',
+                            label: 'Smart Reply Suggestions',
+                            val: aiQuota.userFlags?.smartReplies ?? aiQuota.platformFlags?.smartReplies ?? true,
+                          },
+                          {
+                            key: 'chatSummary',
+                            label: 'AI Chat Summaries',
+                            val: aiQuota.userFlags?.chatSummary ?? aiQuota.platformFlags?.chatSummary ?? true,
+                          },
+                          {
+                            key: 'captionWriter',
+                            label: 'Post & Reel Caption Writer',
+                            val: aiQuota.userFlags?.captionWriter ?? aiQuota.platformFlags?.captionWriter ?? true,
+                          },
+                          {
+                            key: 'semanticSearch',
+                            label: 'Semantic Memory Search',
+                            val: aiQuota.userFlags?.semanticSearch ?? aiQuota.platformFlags?.semanticSearch ?? true,
+                          },
                         ].map((f) => (
                           <div key={f.key} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between">
                             <span className="text-xs font-semibold text-[#111318] dark:text-white">

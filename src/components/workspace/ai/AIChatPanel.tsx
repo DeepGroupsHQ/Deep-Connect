@@ -292,6 +292,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({ onOpenOnMap }) => {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          'X-Firebase-Id-Token': token,
         },
         body: JSON.stringify({
           sessionId: activeSessionId,
