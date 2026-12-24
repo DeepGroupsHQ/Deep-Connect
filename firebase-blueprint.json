@@ -1,0 +1,201 @@
+{
+  "entities": {
+    "AiArtifact": {
+      "title": "AiArtifact",
+      "description": "User-saved AI output (research dossier, decision result, SVG layer design, music track summary, grounded map spot, or chat note) stored in Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the artifact owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Category of the saved AI Studio artifact.",
+          "enum": ["research", "decision", "layers", "music", "map_spot", "chat"],
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "description": "Short display title for the saved artifact.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "summary": {
+          "type": "string",
+          "description": "Plain-text summary or structured notes saved for quick recall.",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the artifact was created."
+        }
+      },
+      "required": ["ownerId", "kind", "title", "summary", "createdAt"]
+    },
+    "ArcadeScore": {
+      "title": "ArcadeScore",
+      "description": "Immutable Signal Defense 2D arcade game run score persisted per verified user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player who earned the score.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "description": "Display label of the player at the time of the run.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "gameId": {
+          "type": "string",
+          "description": "Identifier of the arcade game mode.",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "score": {
+          "type": "integer",
+          "description": "Non-negative integer score earned during the run (0 to 10000000)."
+        },
+        "wave": {
+          "type": "integer",
+          "description": "Highest wave reached during the run (1 to 1000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the score was recorded."
+        }
+      },
+      "required": ["ownerId", "playerName", "gameId", "score", "wave", "createdAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Per-user Deep Connect preferences synchronized across devices for Appearance, Privacy, Security, Chat, Notifications, Data & Storage, and Accessibility.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["light", "dark", "system"],
+          "maxLength": 16
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": ["electric-blue", "royal-purple", "indigo-aurora", "emerald-signal", "crimson-pulse"],
+          "maxLength": 32
+        },
+        "chatTheme": {
+          "type": "string",
+          "enum": ["default", "electric-blue", "royal-purple", "deep-navy", "emerald"],
+          "maxLength": 32
+        },
+        "chatDensity": {
+          "type": "string",
+          "enum": ["comfortable", "compact"],
+          "maxLength": 20
+        },
+        "animationPreference": {
+          "type": "string",
+          "enum": ["full", "subtle", "reduced"],
+          "maxLength": 20
+        },
+        "mediaAutoDownload": {
+          "type": "string",
+          "enum": ["wifi", "always", "never"],
+          "maxLength": 16
+        },
+        "enterToSend": { "type": "boolean" },
+        "defaultDisappearingTtlSec": { "type": "integer" },
+        "lastSeenVisibility": {
+          "type": "string",
+          "enum": ["everyone", "contacts", "nobody"],
+          "maxLength": 16
+        },
+        "locationSharingMode": {
+          "type": "string",
+          "enum": ["off", "while-using", "contacts"],
+          "maxLength": 24
+        },
+        "loginAlertsEnabled": { "type": "boolean" },
+        "securityNotificationsEnabled": { "type": "boolean" },
+        "pushNotificationsEnabled": { "type": "boolean" },
+        "notifyCalls": { "type": "boolean" },
+        "notifyLikesComments": { "type": "boolean" },
+        "notifyFollowers": { "type": "boolean" },
+        "notifyCommunities": { "type": "boolean" },
+        "notifyChannels": { "type": "boolean" },
+        "notifyEmail": { "type": "boolean" },
+        "highQualityUploads": { "type": "boolean" },
+        "autoCloudBackup": { "type": "boolean" },
+        "screenReaderOptimized": { "type": "boolean" },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "themeMode",
+        "accentColor",
+        "chatTheme",
+        "chatDensity",
+        "animationPreference",
+        "mediaAutoDownload",
+        "enterToSend",
+        "defaultDisappearingTtlSec",
+        "lastSeenVisibility",
+        "locationSharingMode",
+        "loginAlertsEnabled",
+        "securityNotificationsEnabled",
+        "pushNotificationsEnabled",
+        "notifyCalls",
+        "notifyLikesComments",
+        "notifyFollowers",
+        "notifyCommunities",
+        "notifyChannels",
+        "notifyEmail",
+        "highQualityUploads",
+        "autoCloudBackup",
+        "screenReaderOptimized",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/ai_artifacts/{artifactId}": {
+      "schema": {
+        "$ref": "#/entities/AiArtifact"
+      },
+      "description": "Private user library of AI Studio research notes, decisions, SVG layer specs, map spots, and summaries."
+    },
+    "/arcade_scores/{scoreId}": {
+      "schema": {
+        "$ref": "#/entities/ArcadeScore"
+      },
+      "description": "Per-user Signal Defense arcade high score history."
+    },
+    "/user_settings/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSettings"
+      },
+      "description": "Owner-only cross-device synchronized Deep Connect user settings document."
+    }
+  }
+}

@@ -1,0 +1,288 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && (
+          request.auth.token.email_verified == true
+          || (request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 7)
+        );
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'navadeepnaik2@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidAiArtifact(data) {
+      return data.keys().hasAll(['ownerId', 'kind', 'title', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'kind', 'title', 'summary', 'createdAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && (data.ownerId == request.auth.uid || isAdmin())
+        && data.kind is string
+        && data.kind.size() >= 1
+        && data.kind.size() <= 32
+        && data.kind in ['research', 'decision', 'layers', 'music', 'map_spot', 'chat']
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 4000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidArcadeScore(data) {
+      return data.keys().hasAll(['ownerId', 'playerName', 'gameId', 'score', 'wave', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'playerName', 'gameId', 'score', 'wave', 'createdAt'])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.playerName is string
+        && data.playerName.size() >= 1
+        && data.playerName.size() <= 60
+        && data.gameId is string
+        && data.gameId.size() >= 1
+        && data.gameId.size() <= 40
+        && data.gameId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.score is int
+        && data.score >= 0
+        && data.score <= 10000000
+        && data.wave is int
+        && data.wave >= 1
+        && data.wave <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserSettings(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'themeMode',
+          'accentColor',
+          'chatTheme',
+          'chatDensity',
+          'animationPreference',
+          'mediaAutoDownload',
+          'enterToSend',
+          'defaultDisappearingTtlSec',
+          'lastSeenVisibility',
+          'locationSharingMode',
+          'loginAlertsEnabled',
+          'securityNotificationsEnabled',
+          'pushNotificationsEnabled',
+          'notifyCalls',
+          'notifyLikesComments',
+          'notifyFollowers',
+          'notifyCommunities',
+          'notifyChannels',
+          'notifyEmail',
+          'highQualityUploads',
+          'autoCloudBackup',
+          'screenReaderOptimized',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'themeMode',
+          'accentColor',
+          'chatTheme',
+          'chatDensity',
+          'animationPreference',
+          'mediaAutoDownload',
+          'enterToSend',
+          'defaultDisappearingTtlSec',
+          'lastSeenVisibility',
+          'locationSharingMode',
+          'loginAlertsEnabled',
+          'securityNotificationsEnabled',
+          'pushNotificationsEnabled',
+          'notifyCalls',
+          'notifyLikesComments',
+          'notifyFollowers',
+          'notifyCommunities',
+          'notifyChannels',
+          'notifyEmail',
+          'highQualityUploads',
+          'autoCloudBackup',
+          'screenReaderOptimized',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && (data.ownerId == request.auth.uid || isAdmin())
+        && data.themeMode is string
+        && data.themeMode.size() <= 16
+        && data.themeMode in ['light', 'dark', 'system']
+        && data.accentColor is string
+        && data.accentColor.size() <= 32
+        && data.accentColor in ['electric-blue', 'royal-purple', 'indigo-aurora', 'emerald-signal', 'crimson-pulse']
+        && data.chatTheme is string
+        && data.chatTheme.size() <= 32
+        && data.chatTheme in ['default', 'electric-blue', 'royal-purple', 'deep-navy', 'emerald']
+        && data.chatDensity is string
+        && data.chatDensity.size() <= 20
+        && data.chatDensity in ['comfortable', 'compact']
+        && data.animationPreference is string
+        && data.animationPreference.size() <= 20
+        && data.animationPreference in ['full', 'subtle', 'reduced']
+        && data.mediaAutoDownload is string
+        && data.mediaAutoDownload.size() <= 16
+        && data.mediaAutoDownload in ['wifi', 'always', 'never']
+        && data.enterToSend is bool
+        && data.defaultDisappearingTtlSec is int
+        && data.defaultDisappearingTtlSec >= 0
+        && data.defaultDisappearingTtlSec <= 2592000
+        && data.lastSeenVisibility is string
+        && data.lastSeenVisibility.size() <= 16
+        && data.lastSeenVisibility in ['everyone', 'contacts', 'nobody']
+        && data.locationSharingMode is string
+        && data.locationSharingMode.size() <= 24
+        && data.locationSharingMode in ['off', 'while-using', 'contacts']
+        && data.loginAlertsEnabled is bool
+        && data.securityNotificationsEnabled is bool
+        && data.pushNotificationsEnabled is bool
+        && data.notifyCalls is bool
+        && data.notifyLikesComments is bool
+        && data.notifyFollowers is bool
+        && data.notifyCommunities is bool
+        && data.notifyChannels is bool
+        && data.notifyEmail is bool
+        && data.highQualityUploads is bool
+        && data.autoCloudBackup is bool
+        && data.screenReaderOptimized is bool
+        && data.updatedAt is timestamp;
+    }
+
+    match /ai_artifacts/{artifactId} {
+      allow get: if isSignedIn()
+        && isValidId(artifactId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(artifactId)
+        && isValidAiArtifact(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(artifactId)
+        && isValidAiArtifact(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary'])
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(artifactId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /arcade_scores/{scoreId} {
+      allow get: if isSignedIn()
+        && isValidId(scoreId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(scoreId)
+        && isValidArcadeScore(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerified()
+        && isValidId(scoreId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /user_settings/{userId} {
+      allow get: if isSignedIn()
+        && isValidId(userId)
+        && (userId == request.auth.uid || isAdmin());
+
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserSettings(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserSettings(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'themeMode',
+              'accentColor',
+              'chatTheme',
+              'chatDensity',
+              'animationPreference',
+              'mediaAutoDownload',
+              'enterToSend',
+              'defaultDisappearingTtlSec',
+              'lastSeenVisibility',
+              'locationSharingMode',
+              'loginAlertsEnabled',
+              'securityNotificationsEnabled',
+              'pushNotificationsEnabled',
+              'notifyCalls',
+              'notifyLikesComments',
+              'notifyFollowers',
+              'notifyCommunities',
+              'notifyChannels',
+              'notifyEmail',
+              'highQualityUploads',
+              'autoCloudBackup',
+              'screenReaderOptimized',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(userId)
+        && (userId == request.auth.uid || isAdmin());
+    }
+  }
+}

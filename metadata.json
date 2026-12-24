@@ -1,0 +1,6 @@
+{
+  "name": "Deep Connect",
+  "description": "One App. Every Connection. A unified social media, instant messaging, and voice/video communication platform by Deep Technologies, a division of Deep Groups.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
