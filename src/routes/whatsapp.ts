@@ -197,6 +197,7 @@ const subtitleMediaUpload = multer({
   },
 });
 
+let _defaultAiClient: GoogleGenAI | null = null;
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env['GEMINI_API_KEY'] || '';
   if (!apiKey) {
@@ -204,10 +205,13 @@ function getAiClient(): GoogleGenAI {
       'GEMINI_API_KEY is not configured on the server. Add it in environment secrets to enable Deep Connect AI.',
     );
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  if (!_defaultAiClient) {
+    _defaultAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return _defaultAiClient;
 }
 
 function isSafeFilename(name: string): boolean {
